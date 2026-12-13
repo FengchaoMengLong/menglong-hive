@@ -1,0 +1,1359 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>梦龙蜂巢架构 · 3D 结构演示（通用版）</title>
+<style>
+:root{--bg:#080c16;--panel:rgba(13,19,34,.86);--line:rgba(255,255,255,.13);--tx:#e8ecf7;--dim:#9aa6c0;--honey:#f5b301;--cyan:#35d6cf;--vio:#a78bfa;--red:#ff5d5d;--grn:#4ade80}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:13px/1.55 system-ui,-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
+#stage.drag{cursor:grabbing}
+.panel{position:fixed;top:14px;bottom:14px;width:300px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 14px 10px;overflow:auto}
+#left{left:14px}
+#right{right:14px;width:336px}
+h1{font-size:16px;margin:0 0 2px;letter-spacing:.5px}
+h2{font-size:12px;margin:14px 0 6px;color:var(--honey);font-weight:600;letter-spacing:1px}
+h3{font-size:13px;margin:0 0 4px}
+.sub{color:var(--dim);font-size:12px;margin-bottom:8px}
+.seg{display:flex;gap:6px}
+.seg button{flex:1}
+button{font:inherit;color:var(--tx);background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:9px;padding:7px 9px;cursor:pointer;text-align:left;transition:.15s}
+button:hover{background:rgba(255,255,255,.13);border-color:rgba(255,255,255,.3)}
+button.on{background:rgba(245,179,1,.18);border-color:var(--honey);color:#ffe9a8}
+button.bad:hover{background:rgba(255,93,93,.18);border-color:var(--red)}
+button small{display:block;color:var(--dim);font-size:11px;line-height:1.35}
+.list{display:flex;flex-direction:column;gap:6px}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.row button{text-align:center;flex:1}
+.chip{display:inline-block;padding:1px 8px;border-radius:99px;border:1px solid var(--line);font-size:11px;color:var(--dim);margin:2px 4px 2px 0}
+#top{position:fixed;top:14px;left:50%;transform:translateX(-50%);display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px}
+#top button{padding:4px 8px;font-size:12px;text-align:center}
+#narr{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);max-width:min(760px,calc(100vw - 700px));min-width:380px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;text-align:center}
+#narr b{color:var(--honey)}
+#narr .step{color:var(--dim);font-size:11px;display:block;margin-bottom:2px}
+#toast{position:fixed;top:66px;left:50%;transform:translateX(-50%);background:rgba(60,14,18,.94);border:1px solid var(--red);color:#ffd9d9;border-radius:10px;padding:8px 14px;max-width:660px;display:none}
+#help{position:fixed;left:328px;bottom:86px;color:var(--dim);font-size:11px;background:rgba(8,12,22,.66);border:1px solid var(--line);border-radius:9px;padding:6px 10px;max-width:calc(100vw - 700px)}
+.kv{display:grid;grid-template-columns:76px 1fr;gap:4px 8px;margin:6px 0}
+.kv div:nth-child(odd){color:var(--dim)}
+code{background:rgba(255,255,255,.09);padding:0 4px;border-radius:4px;font-size:12px}
+.lg{display:flex;align-items:center;gap:7px;margin:3px 0;color:var(--dim)}
+.dot{width:11px;height:11px;border-radius:3px;flex:none}
+.note{border-left:2px solid var(--honey);padding:2px 0 2px 8px;color:var(--dim);margin:6px 0}
+@media (max-width:1180px){#right{display:none}#narr,#help{max-width:calc(100vw - 360px)}}
+@media (max-width:860px){#left{width:250px}#help{display:none}#narr{min-width:0;max-width:calc(100vw - 290px)}}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="left" class="panel"></div>
+<div id="right" class="panel"></div>
+<div id="top"></div>
+<div id="toast"></div>
+<div id="narr"></div>
+<div id="help">左键拖拽旋转 · 滚轮缩放 · 右键 / Shift 拖拽平移 · 点击选中 · 空格自动旋转 · G 切换一/二代 · R 复位</div>
+<script>
+(function(){
+'use strict';
+// ============================================================
+// 梦龙蜂巢架构 3D 结构演示（通用版）
+// 单文件 · 零依赖 · 手写 Canvas 3D（透视投影 + 画家算法）
+// ============================================================
+const $ = function(s){ return document.querySelector(s); };
+const TAU = Math.PI * 2;
+const FONT = 'system-ui,-apple-system,"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif';
+const clamp = function(v,a,b){ return Math.max(a, Math.min(b, v)); };
+const lerp = function(a,b,t){ return a + (b - a) * t; };
+const ease = function(t){ return t * t * (3 - 2 * t); };
+function hexToRgb(h){ h = h.replace('#',''); if (h.length === 3) h = h.split('').map(function(c){ return c + c; }).join(''); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function rgba(h,a){ const c = hexToRgb(h); return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')'; }
+function shade(h,k){ const c = hexToRgb(h); const f = function(v){ return clamp(Math.round(k <= 1 ? v * k : v + (255 - v) * (k - 1)), 0, 255); }; return 'rgb(' + f(c[0]) + ',' + f(c[1]) + ',' + f(c[2]) + ')'; }
+
+// ---------- 画布与相机 ----------
+const cv = $('#stage');
+const ctx = cv.getContext('2d');
+let VW = 0, VH = 0, DPR = 1, focal = 600;
+const cam = { yaw: -0.7, pitch: 0.5, dist: 78, tx: 0.2, ty: 3.65, tz: 2.92, fov: 40 };
+const goal = { yaw: cam.yaw, pitch: cam.pitch, dist: cam.dist, tx: cam.tx, ty: cam.ty, tz: cam.tz };
+let eye = [0,0,0], F = [0,0,0], R = [0,0,0], U = [0,0,0];
+const LIGHT = (function(){ const v = [0.45, 0.8, 0.4]; const l = Math.hypot(v[0], v[1], v[2]); return [v[0]/l, v[1]/l, v[2]/l]; })();
+const PRESETS = {
+  iso: { yaw: -0.7, pitch: 0.5, dist: 78, tx: 0.2, ty: 3.65, tz: 2.92, fit: 'all' },
+  top: { yaw: -0.01, pitch: 1.45, dist: 92, tx: 2.43, ty: 1.79, tz: 1.72, fit: 'all' },
+  low: { yaw: -0.45, pitch: 0.2, dist: 91, tx: 1.53, ty: 6.37, tz: 1.11, fit: 'all' },
+  street: { yaw: -0.95, pitch: 0.42, dist: 40, tx: 0, ty: 3, tz: 3, fit: ['core'] },
+  hub: { yaw: -0.6, pitch: 0.5, dist: 44, tx: 0, ty: 13.5, tz: 0, fit: ['hub'] },
+  consumer: { yaw: -0.6, pitch: 0.45, dist: 42, tx: 0, ty: 21, tz: 0, fit: ['consumer'] },
+  branch: { yaw: -0.3, pitch: 0.5, dist: 44, tx: 22, ty: 3, tz: 6, fit: ['side'] }
+};
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  VW = cv.clientWidth || window.innerWidth;
+  VH = cv.clientHeight || window.innerHeight;
+  cv.width = Math.round(VW * DPR);
+  cv.height = Math.round(VH * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  focal = (VH / 2) / Math.tan(cam.fov * Math.PI / 360);
+}
+function updateCamera(c){
+  c = c || cam;
+  const cp = Math.cos(c.pitch), sp = Math.sin(c.pitch);
+  eye = [c.tx + c.dist * cp * Math.sin(c.yaw), c.ty + c.dist * sp, c.tz + c.dist * cp * Math.cos(c.yaw)];
+  let f = [c.tx - eye[0], c.ty - eye[1], c.tz - eye[2]];
+  const fl = Math.hypot(f[0], f[1], f[2]) || 1;
+  f = [f[0]/fl, f[1]/fl, f[2]/fl];
+  let r = [-f[2], 0, f[0]];
+  const rl = Math.hypot(r[0], r[2]) || 1;
+  r = [r[0]/rl, 0, r[2]/rl];
+  F = f; R = r;
+  U = [r[1]*f[2] - r[2]*f[1], r[2]*f[0] - r[0]*f[2], r[0]*f[1] - r[1]*f[0]];
+}
+function proj(p){
+  const vx = p[0] - eye[0], vy = p[1] - eye[1], vz = p[2] - eye[2];
+  const z = vx*F[0] + vy*F[1] + vz*F[2];
+  if (z < 0.8) return null;
+  const x = vx*R[0] + vy*R[1] + vz*R[2], y = vx*U[0] + vy*U[1] + vz*U[2];
+  return [VW/2 + x/z*focal, VH/2 - y/z*focal, z];
+}
+function depthOf(p){ return Math.hypot(p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]); }
+
+// ---------- 绘制基元 ----------
+const hit = [];
+function poly2(s, fill, stroke, lw){
+  ctx.beginPath();
+  ctx.moveTo(s[0][0], s[0][1]);
+  for (let i = 1; i < s.length; i++) ctx.lineTo(s[i][0], s[i][1]);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 1; ctx.stroke(); }
+}
+function poly3(pts, fill, stroke, lw){
+  const s = [];
+  for (let i = 0; i < pts.length; i++) { const q = proj(pts[i]); if (!q) return null; s.push(q); }
+  poly2(s, fill, stroke, lw);
+  return s;
+}
+function line3(a, b, color, lw){
+  const p = proj(a), q = proj(b);
+  if (!p || !q) return;
+  ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+  ctx.strokeStyle = color; ctx.lineWidth = lw || 1; ctx.stroke();
+}
+function hexPts(cx, cz, r, y){
+  const a = [];
+  for (let i = 0; i < 6; i++) { const ang = Math.PI / 180 * (60 * i + 30); a.push([cx + r * Math.cos(ang), y, cz + r * Math.sin(ang)]); }
+  return a;
+}
+function prism(cx, cz, r, y0, y1, col, o){
+  o = o || {};
+  const top = hexPts(cx, cz, r, y1), bot = hexPts(cx, cz, r, y0);
+  const edge = o.edge === undefined ? 'rgba(0,0,0,.3)' : o.edge;
+  const al = o.alpha === undefined ? 1 : o.alpha;
+  ctx.globalAlpha = al;
+  for (let i = 0; i < 6; i++) {
+    const j = (i + 1) % 6;
+    const mx = (top[i][0] + top[j][0]) / 2, mz = (top[i][2] + top[j][2]) / 2;
+    let nx = mx - cx, nz = mz - cz;
+    const nl = Math.hypot(nx, nz) || 1; nx = nx / nl; nz = nz / nl;
+    if (nx * (eye[0] - mx) + nz * (eye[2] - mz) <= 0) continue;
+    const k = 0.5 + 0.45 * Math.max(0, nx * LIGHT[0] + nz * LIGHT[2]);
+    poly3([bot[i], bot[j], top[j], top[i]], shade(col, k), edge, 1);
+  }
+  const tp = poly3(top, o.top || shade(col, 1.1), o.topEdge === undefined ? edge : o.topEdge, o.topLw || 1);
+  ctx.globalAlpha = 1;
+  if (o.hit && tp) hit.push({ id: o.hit, poly: tp });
+  return tp;
+}
+function box(cx, cy, cz, w, h, d, col, o){
+  o = o || {};
+  const x0 = cx - w/2, x1 = cx + w/2, y0 = cy - h/2, y1 = cy + h/2, z0 = cz - d/2, z1 = cz + d/2;
+  const faces = [
+    [[0,0,1], [[x0,y0,z1],[x1,y0,z1],[x1,y1,z1],[x0,y1,z1]]],
+    [[0,0,-1], [[x1,y0,z0],[x0,y0,z0],[x0,y1,z0],[x1,y1,z0]]],
+    [[1,0,0], [[x1,y0,z1],[x1,y0,z0],[x1,y1,z0],[x1,y1,z1]]],
+    [[-1,0,0], [[x0,y0,z0],[x0,y0,z1],[x0,y1,z1],[x0,y1,z0]]],
+    [[0,1,0], [[x0,y1,z1],[x1,y1,z1],[x1,y1,z0],[x0,y1,z0]]]
+  ];
+  const al = o.alpha === undefined ? 1 : o.alpha;
+  const edge = o.edge === undefined ? 'rgba(0,0,0,.32)' : o.edge;
+  ctx.globalAlpha = al;
+  let topPoly = null;
+  for (let i = 0; i < faces.length; i++) {
+    const n = faces[i][0], p = faces[i][1];
+    const c = [(p[0][0] + p[2][0]) / 2, (p[0][1] + p[2][1]) / 2, (p[0][2] + p[2][2]) / 2];
+    if (n[0]*(eye[0]-c[0]) + n[1]*(eye[1]-c[1]) + n[2]*(eye[2]-c[2]) <= 0) continue;
+    const k = 0.5 + 0.5 * Math.max(0, n[0]*LIGHT[0] + n[1]*LIGHT[1] + n[2]*LIGHT[2]);
+    const s = poly3(p, shade(col, k), edge, 1);
+    if (i === 4) topPoly = s;
+  }
+  ctx.globalAlpha = 1;
+  if (o.hit && topPoly) hit.push({ id: o.hit, poly: topPoly });
+  return topPoly;
+}
+function roundRect(x, y, w, h, r){
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+}
+const _mw = {};
+function textW(t, font){ const k = font + '|' + t; if (_mw[k] === undefined) { ctx.font = font; _mw[k] = ctx.measureText(t).width; } return _mw[k]; }
+// ---------- 标签引擎：屏幕空间贪心避让 + 引线 + 面板避让 ----------
+const LB = { q: [], blockers: [], fr: { x0: 6, y0: 6, x1: 1274, y1: 714 } };
+const LB_OFF = (function(){
+  const a = [];
+  for (let dy = -9; dy <= 9; dy++) for (let dx = -3; dx <= 3; dx++) a.push([dx * 38, dy * 17, Math.hypot(dx * 38, dy * 17)]);
+  a.sort(function(p, q){ return p[2] - q[2]; });
+  return a;
+})();
+function label(p, t, o){
+  o = o || {};
+  const q = proj(p);
+  if (!q) return;
+  const al = o.alpha === undefined ? 1 : o.alpha;
+  if (al <= 0.02) return;
+  LB.q.push({ q: q, t: t, o: o, al: al, pri: o.pri === undefined ? 5 : o.pri });
+}
+function measureBlockers(){
+  const W = VW, H = VH;
+  LB.blockers.length = 0;
+  let x0 = 6, y0 = 6, x1 = W - 6, y1 = H - 6;
+  const ids = ['#left', '#right', '#top', '#narr', '#help', '#toast'];
+  for (let i = 0; i < ids.length; i++) {
+    const el = $(ids[i]);
+    if (!el || !el.getBoundingClientRect) continue;
+    let disp = 'block';
+    try { disp = window.getComputedStyle(el).display; } catch (e) { disp = 'block'; }
+    if (disp === 'none') continue;
+    const r = el.getBoundingClientRect();
+    if (!r || r.width < 2 || r.height < 2) continue;
+    const b = [r.left - 6, r.top - 6, r.right + 6, r.bottom + 6];
+    LB.blockers.push(b);
+    if (r.left <= 20) x0 = Math.max(x0, b[2]);
+    else if (r.right >= W - 20) x1 = Math.min(x1, b[0]);
+    else if (r.top <= 20) y0 = Math.max(y0, b[3]);
+    else if (r.bottom >= H - 20) y1 = Math.min(y1, b[1]);
+  }
+  LB.fr.x0 = x0; LB.fr.y0 = y0;
+  LB.fr.x1 = Math.max(x0 + 80, x1); LB.fr.y1 = Math.max(y0 + 80, y1);
+}
+function flushLabels(){
+  const items = LB.q;
+  LB.q = [];
+  if (!items.length) return;
+  const fr = LB.fr, bl = LB.blockers, placed = [], out = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], size = it.o.size || 12;
+    it.font = (it.o.bold ? '600 ' : '') + size + 'px ' + FONT;
+    it.w = textW(it.t, it.font) + 12;
+    it.h = size + 7;
+  }
+  items.sort(function(a, b){ return a.pri - b.pri || a.q[1] - b.q[1] || a.q[0] - b.q[0]; });
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const maxOff = it.pri <= 0 ? 520 : it.pri <= 1 ? 460 : (it.o.maxOff || (S.labels === 2 ? 240 : 110));
+    let box = null;
+    for (let c = 0; c < LB_OFF.length; c++) {
+      const off = LB_OFF[c];
+      if (off[2] > maxOff) break;
+      const x = it.q[0] + off[0] - it.w / 2, y = it.q[1] + off[1] - it.h / 2;
+      if (x < fr.x0 || y < fr.y0 || x + it.w > fr.x1 || y + it.h > fr.y1) continue;
+      let ok = true;
+      for (let j = 0; j < bl.length; j++) { const b = bl[j]; if (x < b[2] && x + it.w > b[0] && y < b[3] && y + it.h > b[1]) { ok = false; break; } }
+      if (!ok) continue;
+      for (let j = 0; j < placed.length; j++) { const b = placed[j]; if (x < b[2] + 3 && x + it.w + 3 > b[0] && y < b[3] + 2 && y + it.h + 2 > b[1]) { ok = false; break; } }
+      if (!ok) continue;
+      box = [x, y, x + it.w, y + it.h];
+      break;
+    }
+    if (!box) continue;
+    placed.push(box);
+    it.box = box;
+    out.push(it);
+  }
+  for (let i = 0; i < out.length; i++) {
+    const it = out[i], b = it.box;
+    const dx = (b[0] + b[2]) / 2 - it.q[0], dy = (b[1] + b[3]) / 2 - it.q[1];
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      const nx = clamp(it.q[0], b[0], b[2]), ny = clamp(it.q[1], b[1], b[3]);
+      ctx.globalAlpha = it.al * 0.6;
+      ctx.strokeStyle = it.o.color || '#e8ecf7';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(it.q[0], it.q[1]); ctx.lineTo(nx, ny); ctx.stroke();
+      ctx.fillStyle = it.o.color || '#e8ecf7';
+      ctx.beginPath(); ctx.arc(it.q[0], it.q[1], 1.8, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+  for (let i = 0; i < out.length; i++) {
+    const it = out[i], o = it.o, b = it.box;
+    ctx.globalAlpha = it.al;
+    if (o.bg !== false) {
+      ctx.fillStyle = o.bg || 'rgba(8,12,22,.74)';
+      roundRect(b[0], b[1], it.w, it.h, 5);
+      ctx.fill();
+      if (o.border) { ctx.strokeStyle = o.border; ctx.lineWidth = 1; ctx.stroke(); }
+    }
+    ctx.font = it.font;
+    ctx.fillStyle = o.color || '#e8ecf7';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(it.t, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2 + 0.5);
+    ctx.globalAlpha = 1;
+  }
+}
+// ---------- 场景包围盒与自动取景 ----------
+const _SP = {};
+function scenePts(tags){
+  const list = (!tags || tags === 'all') ? null : [].concat(tags);
+  const key = list ? list.slice().sort().join('+') : 'all';
+  if (_SP[key]) return _SP[key];
+  const pts = [];
+  const circle = function(cx, cz, r, y){ for (let i = 0; i < 12; i++) { const a = i * TAU / 12; pts.push([cx + r * Math.cos(a), y, cz + r * Math.sin(a)]); } };
+  const bx = function(cx, cy, cz, w, h, d){ for (let i = 0; i < 8; i++) pts.push([cx + (i & 1 ? w : -w) / 2, cy + (i & 2 ? h : -h) / 2, cz + (i & 4 ? d : -d) / 2]); };
+  const want = function(t){ return !list || list.indexOf(t) >= 0; };
+  if (want('core')) {
+    circle(0, 0, 16, 0); circle(0, 0, 16, -1);
+    for (let q = -2; q <= 2; q++) for (let r = -2; r <= 2; r++) {
+      if ((Math.abs(q) + Math.abs(r) + Math.abs(q + r)) / 2 > 2) continue;
+      const p = ax(q, r);
+      circle(p[0], p[1], 2.9, 0); circle(p[0], p[1], 2.9, 3.8);
+    }
+    circle(0, 0, 2.95, 3.95);
+    bx(0, 2.2, 0, 15, 4.4, 10);
+    circle(BC[0], BC[1], 2.6, 0); pts.push([BC[0], 5.6, BC[1]]); circle(BC[0], BC[1], 0.95, 5.6);
+    pts.push([0, 0.3, 15.4]); pts.push([0, 4.9, 0]); pts.push([0, 5.2, 0]);
+  }
+  if (want('hub')) { circle(0, 0, 10, HUB_Y - 0.35); circle(0, 0, 10, HUB_Y); circle(0, 0, 8.9, HUB_Y + 1.5); pts.push([0, HUB_Y + 0.6, 10.6]); }
+  if (want('consumer')) { circle(0, 0, 7.0, CON_Y - 0.6); circle(0, 0, 7.0, CON_Y + 0.6); pts.push([0, HUB_Y, 0]); pts.push([0, CON_Y + 2.4, 0]); }
+  if (want('side')) {
+    circle(BR.x, BR.z, 6.2, 0); circle(BR.x, BR.z, 6.2, -0.7);
+    circle(BR.x, BR.z, 2.2, 1.8);
+    bx(BR.x + 2.9, 0.8, BR.z + 2.4, 1.6, 0.9, 1.2);
+    circle(BK.x, BK.z, 4.8, 0); circle(BK.x, BK.z, 4.8, -0.6);
+    bx(BK.x, 1.6, BK.z, 4.2, 3.2, 3.2);
+    pts.push([BR.x, 3.0, BR.z]); pts.push([BK.x, 4.4, BK.z]);
+  }
+  _SP[key] = pts;
+  return pts;
+}
+function bboxOf(pts){
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (let i = 0; i < pts.length; i++) { const q = proj(pts[i]); if (!q) continue; if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+  if (x0 > x1) return [VW / 2, VH / 2, VW / 2, VH / 2];
+  return [x0, y0, x1, y1];
+}
+function fitView(yaw, pitch, o){
+  o = o || {};
+  const pts = scenePts(o.fit), fr = LB.fr;
+  const aw = Math.max(80, fr.x1 - fr.x0), ah = Math.max(80, fr.y1 - fr.y0);
+  const c = { yaw: yaw, pitch: pitch, dist: o.dist || 80, tx: o.tx || 0, ty: o.ty === undefined ? 8 : o.ty, tz: o.tz || 0 };
+  for (let it = 0; it < 36; it++) {
+    updateCamera(c);
+    const b = bboxOf(pts);
+    const s = Math.max((b[2] - b[0]) / aw, (b[3] - b[1]) / ah);
+    const k = c.dist / focal;
+    const dx = (b[0] + b[2]) / 2 - (fr.x0 + fr.x1) / 2, dy = (b[1] + b[3]) / 2 - (fr.y0 + fr.y1) / 2;
+    c.tx += R[0] * dx * k - U[0] * dy * k;
+    c.ty += -U[1] * dy * k;
+    c.tz += R[2] * dx * k - U[2] * dy * k;
+    if (s > 1) c.dist *= Math.min(1.25, 1 + (s - 1) * 0.8);
+    else if (s < 0.96) c.dist *= Math.max(0.8, 1 - (1 - s) * 0.6);
+  }
+  c.dist = clamp(c.dist, 24, 400);
+  return c;
+}
+function flashPoly(s, n){
+  if (!s || !n || !(n.flash > 0)) return;
+  poly2(s, rgba(n.flashColor || '#ffffff', 0.5 * n.flash), rgba(n.flashColor || '#ffffff', n.flash), 2);
+}
+
+// ---------- 场景数据 ----------
+const HS = 3.2;
+const ax = function(q, r){ return [HS * Math.sqrt(3) * (q + r / 2), HS * 1.5 * r]; };
+const HUB_Y = 13.5, CON_Y = 21;
+const BR = { x: 23, z: 6 }, BK = { x: -23, z: 6 };
+const S = { gen: 2, g: 1, stage: 2, k1: 0, k3: 0, sel: null, hover: null, auto: false, labels: 2, speed: 1, camTouched: false, abilityCount: 6, packets: [], rings: [], marks: [], tags: [] };
+const NODES = {};
+function node(id, o){ o.id = id; NODES[id] = o; return o; }
+function A(id){ const n = NODES[id]; return n ? n.pos : [0,0,0]; }
+
+const PARTS = [
+  { k: 'index', n: 'index.js 对外橱窗', c: '#ffe08a' },
+  { k: 'api', n: 'api.js 命令菜单', c: '#ffd166' },
+  { k: 'logic', n: 'logic.js 内部工坊', c: '#cbd5e1' },
+  { k: 'clerk', n: 'clerk.js 档案代理', c: '#7dd3fc' },
+  { k: 'display', n: 'display.js 自家装修', c: '#fda4af' }
+];
+const PART_ROLE = {
+  index: '对外橱窗：稳定的公共入口。二代起消费者层只认「能力 id」，橱窗退居商铺内部。',
+  api: '命令定义（招牌菜单）。二代被 service-window（能力注册）取代。',
+  logic: '内部工坊（后厨）：业务逻辑，禁止外人闯入。',
+  clerk: '档案代理：唯一向中央档案馆 / dataStore 申请数据操作的人。',
+  display: '自家装修：只操作自家 DOM 区域（带商铺前缀的 class）。'
+};
+const SHOPS = [
+  { id: 'shop-a', name: '商铺 A', color: '#f59e0b', deed: 'table_a', listen: ['table_a:changed', 'shop-b:folder-moved', 'shop-c:move:progress', 'shop-e:refresh'], emit: ['shop-a:refresh'], q: 1, r: 0 },
+  { id: 'shop-b', name: '商铺 B', color: '#34d399', deed: 'table_b', listen: ['table_b:changed', 'table_a:changed', 'shop-a:refresh'], emit: ['shop-b:folder-moved'], q: 1, r: -1 },
+  { id: 'shop-c', name: '商铺 C', color: '#60a5fa', deed: '（无产权 · 只发广播）', listen: [], emit: ['shop-c:move:progress', 'shop-c:move:completed'], q: 0, r: -1 },
+  { id: 'shop-d', name: '商铺 D', color: '#f472b6', deed: '（无产权 · 只算吸附）', listen: ['shop-c:move:progress'], emit: [], react: 'logic', q: -1, r: 0 },
+  { id: 'shop-e', name: '商铺 E', color: '#a78bfa', deed: 'table_e', listen: ['table_e:changed'], emit: ['shop-e:refresh'], q: -1, r: 1 },
+  { id: 'shop-f', name: '商铺 F', color: '#22d3ee', deed: 'table_f', listen: [], emit: ['shop-f:updated'], q: 0, r: 1, thin: true }
+];
+const PLOTS = [[2,-2],[1,-2],[-1,-1],[-2,0],[0,2],[1,1]].map(function(c, i){ const p = ax(c[0], c[1]); return { id: 'plot' + i, x: p[0], z: p[1] }; });
+const PLUGINS = [[2,0],[-1,2],[0,-2]].map(function(c, i){ const p = ax(c[0], c[1]); return { id: 'plugin' + i, x: p[0], z: p[1], name: '加盟商铺 plugin-' + (i + 1) }; });
+const SHARED = [[-2,1],[-2,2]].map(function(c, i){ const p = ax(c[0], c[1]); return { id: 'shared' + i, x: p[0], z: p[1] }; });
+const BC = ax(2, -1);
+
+SHOPS.forEach(function(s){
+  const p = ax(s.q, s.r); s.x = p[0]; s.z = p[1];
+  node(s.id, { kind: 'shop', pos: [s.x, 2.5, s.z], shop: s, info: {
+    title: s.name, layer: '基线层 · capsules（商铺街）',
+    role: '垂直切片商铺：有店面有库存，但数据不归它，归档案馆。',
+    owner: '产权登记：' + s.deed,
+    channel: '一代：index.js 橱窗 + 广播事件；二代：service-window 向总台注册能力',
+    events: '监听：' + (s.listen.length ? s.listen.join(' · ') : '（不监听任何事件）') + (s.emit.length ? '　发出：' + s.emit.join(' · ') : ''),
+    rules: '商铺之间禁止互相 import；不操作别家 DOM；跨商铺协作走广播或能力调用。' + (s.thin ? ' 二代可变体：瘦商铺（无 UI，仅 clerk + service-window）。' : '')
+  }});
+  PARTS.forEach(function(pt, i){
+    const a = -Math.PI / 2 + i * TAU / 5;
+    node(s.id + ':' + pt.k, { kind: 'part', pos: [s.x + 1.5 * Math.cos(a), 3.3, s.z + 1.5 * Math.sin(a)], part: pt, shop: s, info: {
+      title: s.name + ' · ' + pt.n, layer: '商铺组成（悬浮块）', role: PART_ROLE[pt.k],
+      owner: '归属商铺：' + s.name, channel: '只对本商铺内部开放；对外一律走橱窗 / 能力 id',
+      events: '', rules: '第11条 命名空间：事件、CSS 类、配置键全部带商铺前缀。'
+    }});
+  });
+  node(s.id + ':sw', { kind: 'sw', pos: [s.x, 5.0, s.z], shop: s, info: {
+    title: s.name + ' · service-window.js 服务窗口', layer: '二代新增 · 商铺 → 总台',
+    role: '向办事总台注册能力：id / name / shop / permission / audit / handler。',
+    owner: '能力归属：' + s.name, channel: 'registry.register({ id, name, shop, permission, audit, handler })',
+    events: '', rules: '这是三层化的关键：消费者层不 import 商铺，只调能力 id。'
+  }});
+});
+node('archive', { pos: [0, 3.7, 0], info: {
+  title: '中央档案馆 DataStore', layer: '基线层 · hive（蜂巢内核）',
+  role: '唯一数据源头与收费站：所有数据修改必须来这里登记。',
+  owner: '全部产权登记在此（deed → 数据）；二代落为表级产权 + 事务',
+  channel: "dataStore.update(deed, fn) / getSnapshot(deed)；二代多库巢：dataStore.for('system')",
+  events: '写后不直接通知任何商铺：交广播站对外发布 <deed>:changed', rules: '第7条 数据产权唯一制 · 第9条 状态单行道（禁止绕过收费站）'
+}});
+node('broadcast', { pos: [BC[0], 5.6, BC[1]], info: {
+  title: '广播站 EventBus', layer: '基线层 · hive',
+  role: '唯一对外发布口：不论谁要广播（商铺 emit、档案馆写后通知）都经这里扩散；只发消息、不改数据、不代别人动工。',
+  owner: '无数据产权', channel: "hive.emit('shop:event', payload) / hive.on(...)",
+  events: '谁订阅谁收听：没监听该事件的商铺完全没有感知', rules: '第11条 命名空间（事件必须带商铺前缀）· 第8条 装修许可制'
+}});
+node('shared', { pos: [SHARED[0].x, 1.9, SHARED[0].z], info: {
+  title: '物业工具间 shared', layer: '基线层 · shared',
+  role: '公共锤子梯子：≥2 家商铺共用才下沉于此。',
+  owner: '无业务数据产权', channel: '被商铺 / 总台 import 使用',
+  events: '', rules: '禁止反向引用 capsules / frontend / hub（依赖只能向下）'
+}});
+node('hub', { pos: [0, HUB_Y + 0.4, 0], info: {
+  title: '办事总台 hub（中枢层）', layer: '中枢层 · hub',
+  role: '统一调度与裁决中枢：能力注册表 + 授权裁决 + 审计 + 执行态写拦截。',
+  owner: '不持有业务数据', channel: 'hub.invoke(能力id, 参数) → 统一结果信封 { code, data, message, eventId }',
+  events: 'hub:ready（基线层商铺 init 完成后宣告就绪）',
+  rules: '禁区一：禁止直导商铺实现（经注册表拿 handler）；禁区二：禁止代写业务表（由产权商铺 clerk 落库）。'
+}});
+node('hubcore', { pos: [6.6, HUB_Y + 1.7, 0], info: {
+  title: 'hub.js 信封 / 调度 / 审计', layer: '中枢层 · hub',
+  role: '每次 invoke 生成 eventId，落审计并随信封回传；失败与 NOT_FOUND 必记。',
+  owner: '—', channel: 'invoke / subscribe / listCapabilities', events: 'hub:ready',
+  rules: '审计只增不删，失败不影响主流程。'
+}});
+node('registry', { pos: [0, HUB_Y + 1.7, -6.6], info: {
+  title: 'registry.js 能力注册表', layer: '中枢层 · hub',
+  role: '唯一入口：注册即暴露，未注册的能力对上层完全不可见、不可达。',
+  owner: '—', channel: 'register({ id, name, shop, version, permission, license, audit, handler })',
+  events: '', rules: 'ID 冲突或契约不完整 → 拒绝该条并告警，不影响其他能力。'
+}});
+node('arbiter', { pos: [-6.6, HUB_Y + 1.7, 0], info: {
+  title: 'arbiter.js 授权 → 角色裁决', layer: '中枢层 · hub',
+  role: '按 permission 前缀匹配角色矩阵；strict 闸开 = 拒执，关 = 只记录不拦截。',
+  owner: '—', channel: 'canInvoke(cap) → { allowed, reason, hard }', events: '',
+  rules: '硬约束前缀（如回传审核闸）无视严格模式开关，始终拦截。'
+}});
+node('audit', { pos: [0, HUB_Y + 1.7, 6.6], info: {
+  title: '审计（只增不删）', layer: '中枢层 · hub',
+  role: '记录能力、参数摘要、结果码、耗时、eventId、来源、角色 / 操作者。',
+  owner: '落系统巢', channel: 'audit: none 的纯只读能力成功时不落审计', events: '',
+  rules: '敏感键（账密 / 私钥 / 令牌）脱敏后再落审计。'
+}});
+for (let i = 0; i < 4; i++) {
+  const ang = Math.PI / 4 + i * Math.PI / 2;
+  node('app' + i, { pos: [Math.cos(ang) * 5.2, CON_Y, Math.sin(ang) * 5.2], info: {
+    title: '消费者应用 ' + 'ABCD'[i] + '（无产权商铺）', layer: '消费者层 · frontend',
+    role: '形似商铺（挂载点 + 三件套 + 样式前缀），神不同：一行 dataStore 都不能碰。',
+    owner: '零产权', channel: "只能 invoke('能力id')，无注册权", events: '可 subscribe 总台通知',
+    rules: '合规快查③：frontend → hive / capsules 的 import 必须为 0。皮可以换，产权不能动。'
+  }});
+}
+node('hall', { pos: [0, 13.2, 0], info: {
+  title: 'hall-client（唯一通道）', layer: '消费者层 · shared-app',
+  role: '封装 hub.invoke / subscribe：消费者层各应用只允许经本模块访问总台。',
+  owner: '零产权', channel: 'invoke(能力id, 参数) → 拆信封返回 data', events: '',
+  rules: '商铺（capsules/*）禁止反向依赖本模块。'
+}});
+node('staging', { pos: [BR.x, 2.1, BR.z], info: {
+  title: '分机 · 暂存巢 staging', layer: '二代可选增量 · 分布协作',
+  role: '分机执行态写操作先入暂存，主机审核后才落库 —— 分机永远不能直接污染主巢。',
+  owner: '暂存行归系统巢', channel: '任务包（签名 + 加密）→ 暂存 → 回执 → 审核', events: '',
+  rules: '撤回标签制：撤回是随包携带的标签事件，分机首读打标（可见不可执行）。'
+}});
+node('receipt', { pos: [BR.x + 2.9, 1.5, BR.z + 2.4], info: {
+  title: '回执三级', layer: '二代可选增量 · 分布协作',
+  role: '接收 / 进度 / 完成，签名幂等。', owner: '—', channel: '回执随回传包回主机', events: '',
+  rules: '老包无撤回字段 = 无信息，整体跳过不误撕标签。'
+}});
+node('backend', { pos: [BK.x, 3.4, BK.z], info: {
+  title: '本地后端（阶段③ 连锁）', layer: '阶段③ 连锁加盟',
+  role: '数据持久化 + 插件机制；二代形态落为 Electron + SQLite / 多库巢。',
+  owner: '持有库文件句柄', channel: '渲染层经同步桥 / 本地 HTTP 端点访问', events: '',
+  rules: '凡「读整库文件」（备份 / 传递包 / 导出）必须走 checkpoint + serialize，禁止直接复制裸库文件。'
+}});
+PLUGINS.forEach(function(p){
+  node(p.id, { pos: [p.x, 2.0, p.z], info: {
+    title: p.name, layer: '阶段③ 连锁 · plugins/',
+    role: '加盟商铺：放入即启用，动态加载；主系统只提供能力面与裁决。',
+    owner: '插件自有数据（独立巢 / KV）', channel: '经转译防火墙只暴露受控别名，再转成能力调用', events: '',
+    rules: '插件权限位声明制：位与功能的对应约束完全由插件自实现。'
+  }});
+});
+node('monolith', { pos: [0, 4.6, 0], info: {
+  title: '阶段① 摆摊：单文件原型', layer: '阶段① 摆摊验证',
+  role: '5–7 千行单文件快速试错：先让地摊转起来，不提前优化、不写 capsules 目录。',
+  owner: '数据直接放内存（还没进档案馆）', channel: '直接操作 DOM（还没有装修许可概念）', events: '',
+  rules: '宪法第1条 禁止提前优化。拆完后单文件永久冻结，作为行为 / 视觉基准与回退兜底。'
+}});
+
+// ---------- 场景绘制 ----------
+function growNow(){ return ease(1 - S.k1); }
+function shopH(){ return 2.2 * growNow(); }
+function archH(){ return 3.4 * growNow() * (1 - 0.45 * S.k1); }
+function hubY(){ return HUB_Y + (1 - S.g) * 7; }
+function conY(){ return CON_Y + (1 - S.g) * 9; }
+
+function drawChassis(){
+  prism(0, 0, 16, -1.0, 0, '#1a2338', { top: '#131b2d', edge: 'rgba(245,179,1,.3)', topEdge: 'rgba(245,179,1,.55)', topLw: 1.5 });
+  for (let q = -2; q <= 2; q++) {
+    for (let r = -2; r <= 2; r++) {
+      if ((Math.abs(q) + Math.abs(r) + Math.abs(q + r)) / 2 > 2) continue;
+      const p = ax(q, r);
+      poly3(hexPts(p[0], p[1], HS * 0.96, 0.02), null, 'rgba(245,179,1,.13)', 1);
+    }
+  }
+  if (S.k1 > 0.02) {
+    box(0, 2.2, 0, 15, 4.4, 10, '#f5b301', { alpha: S.k1 * 0.9, hit: 'monolith' });
+  }
+}
+function drawArchive(T){
+  const g = growNow();
+  if (g < 0.02) return;
+  const h = archH();
+  const tp = prism(0, 0, HS * 0.92, 0, h, '#f5b301', { hit: 'archive', topEdge: S.sel === 'archive' ? '#ffffff' : 'rgba(0,0,0,.3)' });
+  poly3(hexPts(0, 0, HS * 0.66, h + 0.01), 'rgba(0,0,0,.2)', null);
+  poly3(hexPts(0, 0, HS * 0.36, h + 0.02), 'rgba(255,255,255,.14)', null);
+  flashPoly(tp, NODES.archive);
+  if (S.g > 0.03) {
+    const nests = [[-1.1, -0.6, '#f5b301'], [1.1, -0.6, '#35d6cf'], [0, 1.2, '#a78bfa']];
+    for (let i = 0; i < nests.length; i++) {
+      prism(nests[i][0], nests[i][1], 0.75, h, h + 0.55, nests[i][2], { alpha: S.g });
+    }
+  }
+}
+function drawShop(s, T){
+  const g = growNow();
+  if (g < 0.02) { poly3(hexPts(s.x, s.z, HS * 0.94, 0.03), rgba(s.color, 0.07), rgba(s.color, 0.35), 1); return; }
+  const h = shopH();
+  const sel = S.sel === s.id || (S.sel !== null && S.sel.indexOf(s.id + ':') === 0);
+  const tp = prism(s.x, s.z, HS * 0.9, 0, h, s.color, { hit: s.id, topEdge: sel ? '#ffffff' : 'rgba(0,0,0,.3)', topLw: sel ? 2 : 1 });
+  poly3(hexPts(s.x, s.z, HS * 0.62, h + 0.01), 'rgba(0,0,0,.18)', null);
+  flashPoly(tp, NODES[s.id]);
+  const thin = s.thin ? S.g : 0;
+  for (let i = 0; i < PARTS.length; i++) {
+    const pt = PARTS[i];
+    let al = 1;
+    if (pt.k === 'api') al = 1 - S.g;
+    if (s.thin) {
+      if (pt.k === 'index' || pt.k === 'display') al = al * (1 - thin);
+      if (pt.k === 'logic') al = al * (1 - thin * 0.75);
+    }
+    if (al < 0.03) continue;
+    const a = -Math.PI / 2 + i * TAU / 5;
+    const bob = Math.sin(T * 1.4 + i * 1.7 + s.x) * 0.14;
+    const bx = s.x + 1.5 * Math.cos(a), bz = s.z + 1.5 * Math.sin(a), by = h + 1.05 + bob;
+    const bp = box(bx, by, bz, 0.95, 0.95, 0.95, pt.c, { alpha: al * g, hit: s.id + ':' + pt.k });
+    flashPoly(bp, NODES[s.id + ':' + pt.k]);
+    if (sel) label([bx, by + 0.85, bz], pt.k, { size: 10, color: pt.c, alpha: al, pri: 1 });
+  }
+  if (S.g > 0.03) {
+    const y = h + 2.75 + Math.sin(T * 1.1 + s.z) * 0.1;
+    const sp = box(s.x, y, s.z, 2.9, 0.2, 2.9, '#35d6cf', { alpha: S.g * g * 0.9, hit: s.id + ':sw' });
+    flashPoly(sp, NODES[s.id + ':sw']);
+    if (sel) label([s.x, y + 0.5, s.z], 'service-window', { size: 10, color: '#9ff3ee', alpha: S.g, pri: 1 });
+  }
+}
+function drawBroadcast(){
+  const g = growNow();
+  if (g < 0.02) return;
+  const tp = prism(BC[0], BC[1], HS * 0.8, 0, 0.9 * g, '#fb923c', { hit: 'broadcast' });
+  flashPoly(tp, NODES.broadcast);
+  box(BC[0], 0.9 * g + 2.2 * g, BC[1], 0.45, 4.4 * g, 0.45, '#fed7aa', { alpha: g });
+  prism(BC[0], BC[1], 0.95, 5.2 * g, 5.6 * g, '#fb923c', { alpha: g });
+}
+function drawShared(c){
+  const g = growNow();
+  if (g < 0.02) return;
+  const tp = prism(c.x, c.z, HS * 0.8, 0, 1.4 * g, '#94a3b8', { hit: 'shared' });
+  flashPoly(tp, NODES.shared);
+  box(c.x - 0.95, 1.4 * g + 0.45, c.z + 0.4, 0.9, 0.8, 0.9, '#e2e8f0', { alpha: g });
+  box(c.x + 0.95, 1.4 * g + 0.45, c.z - 0.4, 0.9, 0.8, 0.9, '#cbd5e1', { alpha: g });
+}
+function drawPlot(c){
+  ctx.setLineDash([5, 4]);
+  poly3(hexPts(c.x, c.z, HS * 0.9, 0.04), 'rgba(245,179,1,.05)', 'rgba(245,179,1,.32)', 1);
+  ctx.setLineDash([]);
+}
+function drawPlugin(c){
+  if (S.k3 < 0.02) { drawPlot(c); return; }
+  const tp = prism(c.x, c.z, HS * 0.8, 0, 1.7 * S.k3, '#e879f9', { alpha: S.k3, hit: c.id });
+  flashPoly(tp, NODES[c.id]);
+}
+function drawHub(T){
+  const a = S.g * (1 - S.k1);
+  if (a < 0.02) return;
+  const y = hubY();
+  prism(0, 0, 10, y - 0.35, y, '#0f3b3d', { top: 'rgba(11,42,44,.55)', edge: 'rgba(53,214,207,.35)', topEdge: 'rgba(53,214,207,.8)', topLw: 1.5, alpha: a });
+  const blocks = [['hubcore', 6.6, 0], ['registry', 0, -6.6], ['arbiter', -6.6, 0], ['audit', 0, 6.6]];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    const bp = box(b[1], y + 0.9, b[2], 3.0, 1.1, 2.2, '#35d6cf', { alpha: a, hit: b[0] });
+    flashPoly(bp, NODES[b[0]]);
+  }
+  for (let i = 0; i < S.abilityCount; i++) {
+    const ang = T * 0.35 + i * TAU / 14;
+    box(Math.cos(ang) * 8.6, y + 0.5, Math.sin(ang) * 8.6, 0.5, 0.5, 0.5, '#9ff3ee', { alpha: a * 0.9 });
+  }
+}
+function drawConsumer(T){
+  const a = S.g * (1 - S.k1);
+  if (a < 0.02) return;
+  const y = conY();
+  for (let i = 0; i < 4; i++) {
+    const ang = Math.PI / 4 + i * Math.PI / 2;
+    const x = Math.cos(ang) * 5.2, z = Math.sin(ang) * 5.2;
+    line3([x, y, z], [0, y, 0], 'rgba(196,181,253,' + (0.5 * a) + ')', 1.5);
+    const bp = box(x, y, z, 3.4, 1.2, 2.4, '#a78bfa', { alpha: a * 0.62, hit: 'app' + i });
+    flashPoly(bp, NODES['app' + i]);
+  }
+  const hp = box(0, (y + hubY()) / 2, 0, 0.7, y - hubY() - 0.4, 0.7, '#c4b5fd', { alpha: a * 0.55, hit: 'hall' });
+  flashPoly(hp, NODES.hall);
+}
+function drawBranch(){
+  const a = S.g * (1 - S.k1);
+  if (a < 0.02) return;
+  prism(BR.x, BR.z, 6.2, -0.7, 0, '#2a1c12', { top: '#241a12', edge: 'rgba(251,146,60,.4)', topEdge: 'rgba(251,146,60,.75)', topLw: 1.5, alpha: a });
+  const sp = prism(BR.x, BR.z, 2.2, 0, 1.8, '#fb923c', { alpha: a, hit: 'staging' });
+  flashPoly(sp, NODES.staging);
+  const rp = box(BR.x + 2.9, 0.8, BR.z + 2.4, 1.6, 0.9, 1.2, '#4ade80', { alpha: a, hit: 'receipt' });
+  flashPoly(rp, NODES.receipt);
+}
+function drawBackend(){
+  const a = S.k3;
+  if (a < 0.02) return;
+  prism(BK.x, BK.z, 4.8, -0.6, 0, '#16243a', { top: '#122036', edge: 'rgba(56,189,248,.4)', topEdge: 'rgba(56,189,248,.7)', alpha: a });
+  const bp = box(BK.x, 1.6 * a, BK.z, 4.2, 3.2 * a, 3.2, '#38bdf8', { alpha: a * 0.85, hit: 'backend' });
+  flashPoly(bp, NODES.backend);
+}
+
+function nodeOn(id){
+  const n = NODES[id];
+  if (!n) return false;
+  return S.sel === id || S.hover === id || n.flash > 0.12;
+}
+function showNode(id){ return S.labels === 2 || nodeOn(id); }
+function drawLabels(){
+  if (S.labels === 0) return;
+  const g = growNow(), gen2 = S.gen === 2, full = S.labels === 2;
+  label([0, 0.3, 15.4], gen2 ? 'hive 蜂巢底盘 · 基线层' : '物业管理系统 Hive（蜂巢底盘）', { size: 12, color: '#f5b301', alpha: 0.92, pri: 0 });
+  if (S.k1 > 0.5) label([0, 5.2, 0], 'prototype 单文件（5–7 千行）· 摆摊验证', { size: 13, bold: true, color: '#ffe9a8', alpha: S.k1, pri: 0 });
+  if (g > 0.3) {
+    label([0, archH() + 1.5, 0], gen2 ? 'dataStore 真库 · 表级产权' : '中央档案馆 DataStore', { size: 12, bold: true, color: '#ffe9a8', alpha: g, pri: 0 });
+    SHOPS.forEach(function(s, i){ if (showNode(s.id)) label([s.x, shopH() + 4.0 + (i % 2) * 0.7, s.z], s.name, { size: 11, color: s.color, alpha: g, pri: 3 }); });
+    if (showNode('broadcast')) label([BC[0], 6.6, BC[1]], '广播站', { size: 10, color: '#fb923c', alpha: g, pri: 3 });
+    if (showNode('shared')) label([SHARED[0].x, 3.0, SHARED[0].z], 'shared 工具间', { size: 10, color: '#cbd5e1', alpha: g, pri: 3 });
+    if (full) PLOTS.forEach(function(c){ if (S.k3 < 0.5) label([c.x, 0.3, c.z], '空地块', { size: 10, color: '#9aa6c0', alpha: 0.75 * g, bg: false, pri: 4 }); });
+  }
+  if (S.k3 > 0.5) {
+    PLUGINS.forEach(function(c){ if (showNode(c.id)) label([c.x, 2.9, c.z], 'plugin', { size: 10, color: '#e879f9', alpha: S.k3, pri: 3 }); });
+    if (showNode('backend')) label([BK.x, 4.4, BK.z], gen2 ? '本地后端 / 多库巢' : '本地后端 backend', { size: 11, color: '#38bdf8', alpha: S.k3, pri: 3 });
+  }
+  if (S.g * (1 - S.k1) > 0.5) {
+    const hy = hubY(), cy = conY();
+    label([0, hy + 0.6, 10.6], '办事总台 hub · 中枢层', { size: 12, bold: true, color: '#9ff3ee', alpha: S.g, pri: 0 });
+    if (showNode('hubcore')) label([6.6, hy + 2.1, 0], 'hub.js', { size: 10, color: '#9ff3ee', alpha: S.g, pri: 3 });
+    if (showNode('registry')) label([0, hy + 2.1, -6.6], 'registry · ' + S.abilityCount + ' 项', { size: 10, color: '#9ff3ee', alpha: S.g, pri: 3 });
+    if (showNode('arbiter')) label([-6.6, hy + 2.1, 0], 'arbiter', { size: 10, color: '#9ff3ee', alpha: S.g, pri: 3 });
+    if (showNode('audit')) label([0, hy + 2.1, 6.6], '审计', { size: 10, color: '#9ff3ee', alpha: S.g, pri: 3 });
+    label([0, cy + 2.4, 0], '消费者层 frontend · 零产权', { size: 12, bold: true, color: '#d8ccff', alpha: S.g, pri: 0 });
+    for (let i = 0; i < 4; i++) { const ang = Math.PI / 4 + i * Math.PI / 2; if (showNode('app' + i)) label([Math.cos(ang) * 5.2, cy + 1.1, Math.sin(ang) * 5.2], '应用 ' + 'ABCD'[i], { size: 10, color: '#e6defc', alpha: S.g, pri: 3 }); }
+    if (showNode('hall')) label([0, (hy + cy) / 2, 0.9], 'hall-client', { size: 10, color: '#e6defc', alpha: S.g, pri: 3 });
+    if (showNode('staging')) label([BR.x, 3.0, BR.z], '分机 · 暂存巢', { size: 11, color: '#fb923c', alpha: S.g, pri: 3 });
+    if (showNode('receipt')) label([BR.x + 2.9, 1.9, BR.z + 2.4], '回执', { size: 10, color: '#4ade80', alpha: S.g, pri: 3 });
+  }
+}
+
+// ---------- 动效：数据包 / 广播环 / 拦截标记 ----------
+function bez(path, u, lift){
+  const a = path[0], b = path[path.length - 1];
+  const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + lift, (a[2] + b[2]) / 2];
+  const v = 1 - u;
+  return [v*v*a[0] + 2*v*u*m[0] + u*u*b[0], v*v*a[1] + 2*v*u*m[1] + u*u*b[1], v*v*a[2] + 2*v*u*m[2] + u*u*b[2]];
+}
+function travel(a, b, o){
+  o = o || {};
+  const A = A0(a), B = A0(b);
+  const dur = (o.dur || 1.1) / S.speed;
+  return new Promise(function(res){
+    S.packets.push({ a: A, b: B, lift: o.lift === undefined ? 3 : o.lift, t: 0, dur: dur, color: o.color || '#f5b301', label: o.label || '', size: o.size || 5, stopAt: o.stopAt || 0, onDone: res });
+  });
+}
+function A0(id){ return A(id); }
+function ring(x, z, o){
+  o = o || {};
+  S.rings.push({ x: x, z: z, y: o.y === undefined ? 0.25 : o.y, r0: o.r0 || 1, r1: o.r1 || 20, t: 0, dur: (o.dur || 1.7) / S.speed, color: o.color || '#fb923c', label: o.label || '' });
+}
+function flash(id, color){ const n = NODES[id]; if (n) { n.flash = 1; n.flashColor = color || '#ffffff'; } }
+// 广播语义：谁监听谁收听 —— 监听方自己动工，没监听的毫无感知
+function listenShow(ev, partMap){
+  partMap = partMap || {};
+  SHOPS.forEach(function(s){
+    const pos = [s.x, shopH() + 3.3, s.z];
+    if (s.listen.indexOf(ev) >= 0) {
+      flash(s.id + ':' + (partMap[s.id] || s.react || 'display'), '#4ade80');
+      S.tags.push({ pos: pos, text: '监听 ✓ 自己动工', color: '#4ade80', pri: 2, maxOff: 170, t: 0, dur: 2.6 });
+    } else {
+      S.tags.push({ pos: pos, text: '未监听 · 无感知', color: '#9aa6c0', pri: 2, maxOff: 170, t: 0, dur: 2.6 });
+    }
+  });
+}
+function drawTags(dt){
+  for (let i = S.tags.length - 1; i >= 0; i--) {
+    const g = S.tags[i];
+    g.t += dt;
+    if (g.t >= g.dur) { S.tags.splice(i, 1); continue; }
+    const u = g.t / g.dur;
+    label(g.pos, g.text, { size: 10, color: g.color, alpha: u < 0.75 ? 1 : (1 - u) / 0.25, pri: g.pri, maxOff: g.maxOff, border: g.color });
+  }
+}
+function drawPackets(dt){
+  for (let i = S.packets.length - 1; i >= 0; i--) {
+    const p = S.packets[i];
+    p.t += dt * S.speed;
+    const u = Math.min(1, p.t / p.dur);
+    const lim = p.stopAt > 0 ? Math.min(u, p.stopAt) : u;
+    for (let k = 7; k >= 1; k--) {
+      const uu = lim - k * 0.03;
+      if (uu <= 0) continue;
+      const q = proj(bez([p.a, p.b], uu, p.lift));
+      if (!q) continue;
+      ctx.fillStyle = rgba(p.color, 0.45 * (1 - k / 8));
+      ctx.beginPath(); ctx.arc(q[0], q[1], p.size * (1 - k / 10), 0, TAU); ctx.fill();
+    }
+    const pos = bez([p.a, p.b], lim, p.lift);
+    const q = proj(pos);
+    if (q) {
+      ctx.fillStyle = rgba(p.color, 0.28);
+      ctx.beginPath(); ctx.arc(q[0], q[1], p.size * 2.4, 0, TAU); ctx.fill();
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(q[0], q[1], p.size, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(q[0], q[1], p.size * 0.4, 0, TAU); ctx.fill();
+      if (p.label) label([pos[0], pos[1] + 0.9, pos[2]], p.label, { size: 11, color: p.color, bg: 'rgba(8,12,22,.82)', pri: 1 });
+    }
+    if (p.stopAt > 0 && u >= p.stopAt) {
+      S.marks.push({ pos: pos, t: 0, dur: 2.2 });
+      S.packets.splice(i, 1);
+      p.onDone();
+      continue;
+    }
+    if (u >= 1) { S.packets.splice(i, 1); p.onDone(); }
+  }
+}
+function drawRings(dt){
+  for (let i = S.rings.length - 1; i >= 0; i--) {
+    const r = S.rings[i];
+    r.t += dt * S.speed;
+    const u = r.t / r.dur;
+    if (u >= 1) { S.rings.splice(i, 1); continue; }
+    const rad = lerp(r.r0, r.r1, ease(u));
+    poly3(hexPts(r.x, r.z, rad, r.y), null, rgba(r.color, 0.9 * (1 - u)), 2.5);
+    poly3(hexPts(r.x, r.z, rad * 0.82, r.y), null, rgba(r.color, 0.4 * (1 - u)), 1.2);
+    if (r.label && u < 0.7) label([r.x, r.y + 0.6, r.z - rad * 0.9], r.label, { size: 11, color: r.color, alpha: 1 - u / 0.7, pri: 1 });
+  }
+}
+function drawMarks(dt){
+  for (let i = S.marks.length - 1; i >= 0; i--) {
+    const m = S.marks[i];
+    m.t += dt;
+    const u = m.t / m.dur;
+    if (u >= 1) { S.marks.splice(i, 1); continue; }
+    const q = proj(m.pos);
+    if (!q) continue;
+    const al = u < 0.8 ? 1 : (1 - u) / 0.2;
+    const rr = 13 + Math.sin(m.t * 18) * 1.5;
+    ctx.globalAlpha = al;
+    ctx.fillStyle = 'rgba(60,14,18,.9)';
+    ctx.beginPath(); ctx.arc(q[0], q[1], rr, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#ff5d5d'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(q[0] - 6, q[1] - 6); ctx.lineTo(q[0] + 6, q[1] + 6);
+    ctx.moveTo(q[0] + 6, q[1] - 6); ctx.lineTo(q[0] - 6, q[1] + 6); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+}
+
+// ---------- 流程编排 ----------
+let flowToken = 0;
+function sleep(ms){ return new Promise(function(res){ const t0 = performance.now(); const id = setInterval(function(){ if (performance.now() - t0 >= ms / S.speed) { clearInterval(id); res(); } }, 16); }); }
+function chk(tok){ if (tok !== flowToken) throw 'abort'; }
+function say(html, stepText){ $('#narr').innerHTML = (stepText ? '<span class="step">' + stepText + '</span>' : '') + html; }
+async function step(tok, n, total, html){ chk(tok); say(html, '步骤 ' + n + ' / ' + total); await sleep(380); chk(tok); }
+async function done(tok, html){ chk(tok); say(html, '演示完成'); }
+let toastTimer = 0;
+function toast(html, ms){
+  const el = $('#toast');
+  el.innerHTML = html; el.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ el.style.display = 'none'; }, ms || 5200);
+}
+
+async function fWrite(tok){
+  await step(tok, 1, 3, '<b>① 档案代理申请过户</b>：商铺 A 的 clerk.js 向中央档案馆申请改 table_a —— 唯一入口 <code>dataStore.update("table_a", …)</code>');
+  flash('shop-a:clerk', '#f5b301');
+  await travel('shop-a:clerk', 'archive', { color: '#f5b301', label: "update('table_a')", lift: 2.5, dur: 1.4 });
+  chk(tok);
+  await step(tok, 2, 3, '<b>② 档案馆登记产权 → 交广播站发布</b>：写完不直接通知任何商铺，一律经广播站对外发布 <code>table_a:changed</code>');
+  flash('archive', '#f5b301');
+  await travel('archive', 'broadcast', { color: '#f5b301', label: "emit('table_a:changed')", lift: 3, dur: 1.0 });
+  chk(tok);
+  flash('broadcast', '#f5b301');
+  ring(BC[0], BC[1], { color: '#f5b301', label: 'table_a:changed', r1: 17, dur: 1.9 });
+  await sleep(950); chk(tok);
+  await step(tok, 3, 3, '<b>③ 谁监听谁动工</b>：只有监听该事件的商铺重绘自家 DOM；没监听的商铺完全没有感知');
+  listenShow('table_a:changed');
+  await sleep(1400);
+  await done(tok, '数据只有一条路：<b>商铺 → 档案馆 → 广播站 → 监听方自绘</b>。这就是「状态单行道 + 收费站」。');
+}
+async function fBroadcast(tok){
+  await step(tok, 1, 3, '<b>① 只发消息不改数据</b>：商铺 C 拖拽中广播位置变化，自己不持有任何产权');
+  flash('shop-c:logic', '#fb923c');
+  await travel('shop-c:logic', 'broadcast', { color: '#fb923c', label: "emit('shop-c:move:progress')", lift: 4, dur: 1.3 });
+  chk(tok);
+  await step(tok, 2, 3, '<b>② 广播站对外发布</b>：不论谁要广播都走这里；事件名必须带商铺前缀（「姓氏」），否则违反第11条');
+  flash('broadcast', '#fb923c');
+  ring(BC[0], BC[1], { color: '#fb923c', label: 'shop-c:move:progress', r1: 27, dur: 2.3 });
+  await sleep(1150); chk(tok);
+  await step(tok, 3, 3, '<b>③ 谁监听谁动工</b>：商铺 D 自己算吸附、商铺 A 自己重绘 —— 发广播的不碰别人 DOM，没监听的毫无感知');
+  listenShow('shop-c:move:progress');
+  await sleep(1400);
+  await done(tok, '广播站 = 小区大喇叭：<b>只发消息、不改数据、不代别人动工</b>。');
+}
+async function fInvoke(tok){
+  await step(tok, 1, 5, '<b>① 消费者层发起调用</b>：应用只认能力 id，经 hall-client 走唯一通道 <code>invoke()</code>');
+  flash('app0', '#a78bfa');
+  await travel('app0', 'hall', { color: '#a78bfa', label: "invoke('shop-a.move')", lift: 1, dur: 1.0 });
+  chk(tok);
+  await step(tok, 2, 5, '<b>② 注册表寻址</b>：registry 按能力 id 找 handler —— 未注册的能力对上层完全不可见');
+  await travel('hall', 'registry', { color: '#35d6cf', label: 'registry.get(id)', lift: 2, dur: 0.95 });
+  flash('registry', '#35d6cf'); chk(tok);
+  await step(tok, 3, 5, '<b>③ 裁决</b>：arbiter 按 permission 前缀核对角色矩阵（strict 闸开 = 拒执）');
+  await travel('registry', 'arbiter', { color: '#35d6cf', label: 'canInvoke(cap)', lift: 2, dur: 0.9 });
+  flash('arbiter', '#4ade80'); chk(tok);
+  await step(tok, 4, 5, '<b>④ 审计 + 路由</b>：eventId 落审计并随信封回传；再路由到产权商铺的 service-window');
+  await travel('arbiter', 'audit', { color: '#35d6cf', label: '审计落账', lift: 2, dur: 0.85 });
+  flash('audit', '#35d6cf');
+  await travel('audit', 'shop-a:sw', { color: '#35d6cf', label: 'handler(params)', lift: 3, dur: 1.25 });
+  chk(tok);
+  await step(tok, 5, 5, '<b>⑤ 产权商铺落库</b>：clerk 写 dataStore（总台不代写业务表）→ 广播站发布 → 监听方自绘');
+  flash('shop-a:clerk', '#f5b301');
+  await travel('shop-a:sw', 'archive', { color: '#f5b301', label: 'clerk → dataStore', lift: 2, dur: 1.3 });
+  flash('archive', '#f5b301');
+  await travel('archive', 'broadcast', { color: '#f5b301', label: "emit('table_a:changed')", lift: 3, dur: 1.0 });
+  flash('broadcast', '#f5b301');
+  ring(BC[0], BC[1], { color: '#f5b301', label: 'table_a:changed', r1: 17 });
+  await sleep(850);
+  listenShow('table_a:changed');
+  await sleep(1300);
+  await done(tok, '二代全链路：<b>消费者层 → 总台（注册表 / 裁决 / 审计）→ 商铺能力 → 落库 → 广播站</b>。皮可换，产权不可动。');
+}
+async function fRegister(tok){
+  await step(tok, 1, 3, '<b>① 服务窗口上牌</b>：各商铺 service-window.js 向总台注册 id / permission / audit / handler');
+  const ps = SHOPS.map(function(s, i){
+    return sleep(i * 180).then(function(){ flash(s.id + ':sw', '#35d6cf'); return travel(s.id + ':sw', 'registry', { color: '#35d6cf', label: s.id + '.…', lift: 3, dur: 1.1 }); });
+  });
+  await Promise.all(ps); chk(tok);
+  await step(tok, 2, 3, '<b>② 登记入册</b>：ID 冲突或契约不完整 → 拒绝该条并告警，不影响其他能力');
+  flash('registry', '#35d6cf');
+  S.abilityCount = Math.min(14, S.abilityCount + 6);
+  await sleep(900); chk(tok);
+  await step(tok, 3, 3, '<b>③ 消费者层只认能力 id</b>：不 import 任何商铺代码，商铺橱窗退居内部');
+  flash('app1', '#a78bfa');
+  await travel('app1', 'hall', { color: '#a78bfa', dur: 0.8 });
+  await travel('hall', 'registry', { color: '#35d6cf', dur: 0.8 });
+  await done(tok, '能力注册表 = 办事指南：<b>注册即暴露，未注册即不可达</b>。');
+}
+async function fThin(tok){
+  await step(tok, 1, 4, '<b>① 调用瘦商铺能力</b>：消费者应用调 <code>shop-f.jobs.execute</code>');
+  flash('app2', '#a78bfa');
+  await travel('app2', 'hall', { color: '#a78bfa', dur: 0.8 });
+  await travel('hall', 'registry', { color: '#35d6cf', dur: 0.8 });
+  flash('registry', '#35d6cf'); chk(tok);
+  await step(tok, 2, 4, '<b>② 路由到瘦商铺</b>：商铺 F 只有 clerk + service-window，没有 UI（无 display / index）');
+  await travel('registry', 'shop-f:sw', { color: '#35d6cf', label: 'shop-f.jobs.execute', lift: 3, dur: 1.2 });
+  chk(tok);
+  await step(tok, 3, 4, '<b>③ 表级产权落库</b>：clerk 写 table_f 域的表，仍经 dataStore 唯一入口');
+  flash('shop-f:clerk', '#f5b301');
+  await travel('shop-f:sw', 'archive', { color: '#f5b301', label: 'clerk → dataStore', lift: 2, dur: 1.2 });
+  flash('archive', '#f5b301'); chk(tok);
+  await step(tok, 4, 4, '<b>④ 结果回传</b>：界面由消费者应用承担 —— 瘦商铺不是没功能，是不装修');
+  await travel('shop-f:sw', 'app2', { color: '#4ade80', label: '结果信封', lift: 4, dur: 1.3 });
+  flash('app2', '#4ade80');
+  await done(tok, '瘦商铺 = <b>纯能力域</b>：两件套即可上牌，界面交给消费者层。');
+}
+async function fCollab(tok){
+  await step(tok, 1, 5, '<b>① 主机发任务包</b>：签名 + 加密的任务级指派载荷发给分机');
+  flash('hubcore', '#fb923c');
+  await travel('hubcore', 'staging', { color: '#fb923c', label: '任务包（签名 + 加密）', lift: 5, dur: 1.6 });
+  chk(tok);
+  await step(tok, 2, 5, '<b>② 分机执行态写入先入暂存巢</b>：分机永远不能直接污染主巢');
+  flash('staging', '#fb923c');
+  await sleep(600); chk(tok);
+  await step(tok, 3, 5, '<b>③ 回执三级</b>：接收 / 进度 / 完成，签名幂等');
+  flash('receipt', '#4ade80');
+  await travel('receipt', 'hubcore', { color: '#4ade80', label: '回执（签名 · 幂等）', lift: 5, dur: 1.5 });
+  chk(tok);
+  await step(tok, 4, 5, '<b>④ 主机审核</b>：暂存行审核通过后，才由产权商铺落库');
+  await travel('hubcore', 'audit', { color: '#35d6cf', dur: 0.8 });
+  flash('audit', '#35d6cf');
+  await travel('audit', 'archive', { color: '#f5b301', label: '审核通过 → 落库', lift: 3, dur: 1.3 });
+  flash('archive', '#f5b301'); chk(tok);
+  await step(tok, 5, 5, '<b>⑤ 撤回标签制</b>：撤回是随包携带的标签事件，分机首读打标（可见不可执行）');
+  await sleep(1200);
+  await done(tok, '分布协作：<b>任务包 → 暂存巢 → 回执 → 审核 → 落库</b>；分机不污染主巢。');
+}
+async function vSteal(tok){
+  await step(tok, 1, 2, '<b>① 偷改邻居数据</b>：商铺 A 试图直接改商铺 B 的数据');
+  flash('shop-a:clerk', '#ff5d5d');
+  await travel('shop-a:clerk', 'shop-b:logic', { color: '#ff5d5d', label: '直接改邻居数据', stopAt: 0.62, lift: 3, dur: 1.1 });
+  toast('拦截 · <b>第7条 数据产权唯一制</b>：所有数据修改必须走 DataStore / 能力入口，禁止偷改邻居数据。');
+  await sleep(900); chk(tok);
+  await step(tok, 2, 2, '<b>② 合规做法</b>：别人的数据只能申请 —— 走商铺 B 的入口，由它的 clerk 向档案馆过户，再经广播站发布');
+  await travel('shop-a:logic', 'shop-b:index', { color: '#4ade80', label: '合规：先问 B 的入口', lift: 3, dur: 1.0 });
+  await travel('shop-b:clerk', 'archive', { color: '#4ade80', label: '合规：update(table_b)', lift: 2, dur: 1.2 });
+  flash('archive', '#4ade80');
+  await travel('archive', 'broadcast', { color: '#4ade80', label: "emit('table_b:changed')", lift: 3, dur: 1.0 });
+  flash('broadcast', '#4ade80');
+  ring(BC[0], BC[1], { color: '#4ade80', label: 'table_b:changed', r1: 18, dur: 1.9 });
+  await sleep(1000);
+  await done(tok, '数据产权唯一：<b>别人的数据，只能申请，不能伸手</b>。');
+}
+async function vDom(tok){
+  await step(tok, 1, 2, '<b>① 无照装修</b>：商铺 E 试图直接改商铺 A 的 DOM');
+  flash('shop-e:display', '#ff5d5d');
+  await travel('shop-e:display', 'shop-a:display', { color: '#ff5d5d', label: "querySelector('.shop-a-…')", stopAt: 0.6, lift: 3, dur: 1.1 });
+  toast('拦截 · <b>第8条 DOM 装修许可制</b>：不操作别家 DOM；发广播等店主自己动工。');
+  await sleep(900); chk(tok);
+  await step(tok, 2, 2, '<b>② 合规做法</b>：经广播站发事件，只有监听它的商铺 A 自己重绘自家区域');
+  await travel('shop-e:logic', 'broadcast', { color: '#4ade80', label: "emit('shop-e:refresh')", lift: 4, dur: 1.1 });
+  flash('broadcast', '#4ade80');
+  ring(BC[0], BC[1], { color: '#4ade80', label: 'shop-e:refresh', r1: 24, dur: 2 });
+  await sleep(900);
+  listenShow('shop-e:refresh');
+  await sleep(1300);
+  await done(tok, '装修许可：<b>只动自家区域，别家的事发广播</b>。');
+}
+async function vImport(tok){
+  await step(tok, 1, 2, '<b>① 跨商铺 import</b>：商铺 A 试图 import 商铺 B 的内部模块');
+  flash('shop-a:logic', '#ff5d5d');
+  await travel('shop-a:logic', 'shop-b:logic', { color: '#ff5d5d', label: "import … from '../shop-b/logic.js'", stopAt: 0.6, lift: 3, dur: 1.1 });
+  toast('拦截 · <b>第12条附录 循环依赖红线</b>：商铺 A 不 import 商铺 B。');
+  await sleep(900); chk(tok);
+  await step(tok, 2, 2, '<b>② 合规做法</b>：经广播站发事件解耦（或二代走能力调用）');
+  await travel('shop-a:logic', 'broadcast', { color: '#4ade80', label: "emit('shop-a:refresh')", lift: 4, dur: 1.0 });
+  flash('broadcast', '#4ade80');
+  ring(BC[0], BC[1], { color: '#4ade80', label: 'shop-a:refresh', r1: 20, dur: 1.9 });
+  await sleep(800);
+  listenShow('shop-a:refresh', { 'shop-b': 'logic' });
+  await sleep(1300);
+  await done(tok, '商铺之间<b>不直接依赖</b>：靠广播站 / 能力注册解耦。');
+}
+async function vDirect(tok){
+  await step(tok, 1, 2, '<b>① 消费者层直碰 DataStore</b>：应用试图绕过总台直接读写库');
+  flash('app3', '#ff5d5d');
+  await travel('app3', 'archive', { color: '#ff5d5d', label: '直碰 dataStore', stopAt: 0.55, lift: 2, dur: 1.2 });
+  toast('拦截 · <b>合规快查③</b>：frontend → hive / capsules 的 import 必须为 0。消费者层零产权。');
+  await sleep(900); chk(tok);
+  await step(tok, 2, 2, '<b>② 合规做法</b>：只能 invoke(能力id)，由总台路由到产权商铺');
+  await travel('app3', 'hall', { color: '#4ade80', label: '合规：invoke()', dur: 0.9 });
+  await travel('hall', 'registry', { color: '#4ade80', dur: 0.9 });
+  flash('registry', '#4ade80');
+  await done(tok, '消费者层 = <b>窗口前排队的顾客</b>：只摆柜台不进货。');
+}
+async function vHubWrite(tok){
+  await step(tok, 1, 2, '<b>① 总台代写业务表</b>：hub 试图自己 INSERT 业务表');
+  flash('hubcore', '#ff5d5d');
+  await travel('hubcore', 'archive', { color: '#ff5d5d', label: 'INSERT INTO table_a …', stopAt: 0.6, lift: 2, dur: 1.1 });
+  toast('拦截 · <b>总台禁区</b>：hub 不代写业务表 —— 业务写入一律复执能力，由产权商铺落库。');
+  await sleep(900); chk(tok);
+  await step(tok, 2, 2, '<b>② 合规做法</b>：总台复执能力 → 商铺 service-window → clerk 落库');
+  await travel('hubcore', 'shop-a:sw', { color: '#4ade80', label: '合规：复执能力', lift: 3, dur: 1.1 });
+  await travel('shop-a:sw', 'archive', { color: '#4ade80', dur: 1.1 });
+  flash('archive', '#4ade80');
+  await done(tok, '总台只调度与裁决，<b>落库永远是产权商铺的事</b>。');
+}
+async function vReverse(tok){
+  await step(tok, 1, 2, '<b>① 基线层反向引用</b>：hive / shared 试图 import capsules 或 frontend');
+  flash('archive', '#ff5d5d');
+  await travel('archive', 'shop-a:logic', { color: '#ff5d5d', label: "import … from '../capsules/…'", stopAt: 0.6, lift: 3, dur: 1.1 });
+  toast('拦截 · <b>合规快查②</b>：hive / shared → capsules / frontend / hub 的引用必须为 0。');
+  await sleep(900); chk(tok);
+  await step(tok, 2, 2, '<b>② 合规做法</b>：依赖只能向下 —— frontend → hub → capsules → hive / shared');
+  await travel('shop-a:clerk', 'archive', { color: '#4ade80', label: '合规：向下依赖', lift: 2, dur: 1.1 });
+  flash('archive', '#4ade80');
+  await done(tok, '方向铁律：<b>依赖只能向下</b>，基线层不许回头看。');
+}
+
+const FLOWS = {
+  fWrite: { kind: 'ok', gen: 0, name: '状态单行道：写入档案馆', sub: '商铺 → 档案馆 → 广播站 → 监听方自绘', run: fWrite },
+  fBroadcast: { kind: 'ok', gen: 0, name: '广播站：谁监听谁动工', sub: '只发消息 · 没监听的毫无感知', run: fBroadcast },
+  fInvoke: { kind: 'ok', gen: 2, name: '二代全链路：消费者层 invoke', sub: '应用 → 总台（注册表 / 裁决 / 审计）→ 商铺 → 落库', run: fInvoke },
+  fRegister: { kind: 'ok', gen: 2, name: '能力注册：service-window 上牌', sub: '注册即暴露，未注册即不可达', run: fRegister },
+  fThin: { kind: 'ok', gen: 2, name: '瘦商铺：无 UI 也能被调用', sub: 'clerk + service-window 两件套', run: fThin },
+  fCollab: { kind: 'ok', gen: 2, name: '分布协作：任务包 → 暂存巢 → 回执', sub: '分机不污染主巢，主机审核后落库', run: fCollab },
+  vSteal: { kind: 'bad', gen: 0, name: '偷改邻居数据', sub: '第7条 数据产权唯一制', run: vSteal },
+  vDom: { kind: 'bad', gen: 0, name: '无照装修（改别家 DOM）', sub: '第8条 DOM 装修许可制', run: vDom },
+  vImport: { kind: 'bad', gen: 0, name: '跨商铺 import', sub: '第12条附录 循环依赖红线', run: vImport },
+  vDirect: { kind: 'bad', gen: 2, name: '消费者层直碰 DataStore', sub: '合规快查③ frontend → hive/capsules = 0', run: vDirect },
+  vHubWrite: { kind: 'bad', gen: 2, name: '总台代写业务表', sub: '总台禁区：不代写，只复执能力', run: vHubWrite },
+  vReverse: { kind: 'bad', gen: 2, name: '基线层反向引用上层', sub: '合规快查② hive/shared → 上层 = 0', run: vReverse }
+};
+async function runFlow(id){
+  const f = FLOWS[id];
+  if (!f) return;
+  flowToken++;
+  const tok = flowToken;
+  S.packets.length = 0; S.rings.length = 0; S.marks.length = 0; S.tags.length = 0;
+  $('#toast').style.display = 'none';
+  if (S.stage === 1) {
+    say('<b>阶段① 摆摊验证</b>：先让地摊转起来 —— 不写 capsules、不提前优化（宪法第1条）。切到「② 开店」再演示链路。', '已拦截');
+    return;
+  }
+  if (f.gen === 2 && S.gen !== 2) { setGen(2); await sleep(1000); }
+  if (tok !== flowToken) return;
+  try { await f.run(tok); }
+  catch (e) { if (e !== 'abort') { console.error(e); say('演示中断：' + (e && e.message ? e.message : e)); } }
+}
+
+// ---------- 界面 ----------
+function kv(k, v){ return v ? '<div>' + k + '</div><div>' + v + '</div>' : ''; }
+function renderInfo(){
+  const el = $('#right');
+  const n = S.sel ? NODES[S.sel] : null;
+  let h = '';
+  if (n && n.info) {
+    const i = n.info;
+    h += '<h3>' + i.title + '</h3><div class="sub">' + i.layer + '</div>';
+    h += '<div class="kv">' + kv('职责', i.role) + kv('数据产权', i.owner) + kv('对外通道', i.channel) + kv('事件 / 能力', i.events) + kv('纪律', i.rules) + '</div>';
+    h += '<div class="note">点击场景中其他地块 / 悬浮块 / 总台模块可切换；点击空白处返回总览。</div>';
+  } else {
+    h += '<h3>图例</h3>';
+    const lg = [['#1a2338', '蜂巢底盘 hive（基线层）'], ['#f59e0b', '商铺（垂直切片 · 有产权）'], ['#f5b301', '中央档案馆 / dataStore'], ['#fb923c', '广播站 EventBus'], ['#94a3b8', '物业工具间 shared'], ['#35d6cf', '办事总台 hub（中枢层）'], ['#a78bfa', '消费者层（零产权）'], ['#e879f9', '加盟商铺 plugins（阶段③）'], ['#fb923c', '分机 · 暂存巢（二代可选）']];
+    for (let i = 0; i < lg.length; i++) h += '<div class="lg"><span class="dot" style="background:' + lg[i][0] + '"></span>' + lg[i][1] + '</div>';
+    if (S.gen === 1) {
+      h += '<h2>一代蜂巢 · 宪法内核</h2>';
+      h += '<div class="kv">' + kv('结构', '功能商铺（垂直切片）+ 中央档案馆（DataStore）+ 广播站（EventBus）+ 物业工具间（shared）') + kv('第7条', '数据产权唯一制：所有数据修改走 DataStore / 能力入口') + kv('第8条', 'DOM 装修许可制：不操作别家 DOM，发广播等店主动工') + kv('第9条', '状态单行道：变更必经收费站') + kv('第10条', '相似功能择主制：同功能只认一个产权主') + kv('第11条', '命名空间隔离：事件 / CSS / 配置键带商铺前缀') + kv('演进', '① 摆摊验证（单文件）→ ② 开店正规化（拆分 + 重构地图）→ ③ 连锁加盟（插件 + 本地后端）') + '</div>';
+    } else {
+      h += '<h2>二代蜂巢 · 三层重型形态</h2>';
+      h += '<div class="kv">' + kv('消费者层', 'frontend：只经 invoke 调能力，禁碰 DataStore / capsules（零产权商铺）') + kv('中枢层', 'hub 办事总台：能力注册表 + 裁决 + 审计 + 写拦截；不代写业务表') + kv('基线层', 'hive（底盘）+ shared（工具间）+ capsules（商铺街）') + kv('瘦商铺', '无 UI 的商铺只做 clerk + service-window 两件套') + kv('表级产权', '每张表归属唯一商铺；跨域写入必须走能力调用') + kv('可选增量', '多库巢 + 分布协作（任务包 / 暂存巢 / 回执 / 撤回标签）') + '</div>';
+      h += '<h2>合规快查（四条应全为 0）</h2>';
+      h += '<div class="kv">' + kv('①', '跨商铺 import') + kv('②', 'hive / shared → capsules / frontend / hub') + kv('③', 'frontend → hive / capsules') + kv('④', 'hub → capsules / frontend') + '</div>';
+      h += '<div class="note">依赖方向铁律：frontend → hub → capsules → hive / shared，只能向下。</div>';
+    }
+    h += '<h2>操作</h2><div class="sub">左键拖拽旋转 · 滚轮缩放 · 右键 / Shift 拖拽平移 · 点击选中 · 空格自动旋转 · G 切换一/二代 · 1/2/3 切换阶段 · R 复位</div>';
+  }
+  el.innerHTML = h;
+}
+const LABEL_TXT = ['关', '精简', '全部'];
+function syncUI(){
+  const bs = document.querySelectorAll('#left button');
+  for (let i = 0; i < bs.length; i++) {
+    const b = bs[i], act = b.getAttribute('data-act'), v = b.getAttribute('data-v');
+    if (act === 'gen') b.classList.toggle('on', +v === S.gen);
+    if (act === 'stage') b.classList.toggle('on', +v === S.stage);
+    if (act === 'auto') b.classList.toggle('on', S.auto);
+    if (act === 'labels') { b.classList.toggle('on', S.labels > 0); b.textContent = '标签：' + LABEL_TXT[S.labels]; }
+    if (act === 'slow') b.classList.toggle('on', S.speed < 1);
+  }
+}
+function buildUI(){
+  let h = '';
+  h += '<h1>梦龙蜂巢架构 · 3D 结构演示</h1>';
+  h += '<div class="sub">通用版 · 一代宪法 ⇄ 二代三层 · 单文件离线演示（不依赖任何项目文件）</div>';
+  h += '<h2>形态切换</h2><div class="seg">';
+  h += '<button data-act="gen" data-v="1">一代蜂巢<small>商铺 + 档案馆 + 广播站</small></button>';
+  h += '<button data-act="gen" data-v="2">二代蜂巢<small>三层 + 能力注册 + 裁决</small></button>';
+  h += '</div><h2>渐进式演进</h2><div class="seg">';
+  h += '<button data-act="stage" data-v="1">① 摆摊<small>单文件验证</small></button>';
+  h += '<button data-act="stage" data-v="2">② 开店<small>拆分商铺</small></button>';
+  h += '<button data-act="stage" data-v="3">③ 连锁<small>插件 + 后端</small></button>';
+  h += '</div><h2>合规链路演示</h2><div class="list">';
+  for (const id in FLOWS) { const f = FLOWS[id]; if (f.kind !== 'ok') continue; h += '<button data-act="flow" data-v="' + id + '">' + f.name + '<small>' + f.sub + '</small></button>'; }
+  h += '</div><h2>红线演示（点了会被拦）</h2><div class="list">';
+  for (const id in FLOWS) { const f = FLOWS[id]; if (f.kind !== 'bad') continue; h += '<button class="bad" data-act="flow" data-v="' + id + '">' + f.name + '<small>' + f.sub + '</small></button>'; }
+  h += '</div><h2>视图</h2><div class="row">';
+  h += '<button data-act="auto">自动旋转</button><button data-act="labels">标签</button><button data-act="slow">慢速</button><button data-act="reset">复位</button>';
+  h += '</div><div class="sub" style="margin-top:10px">点击场景中的地块 / 悬浮块 / 总台模块查看职责与纪律；二代专属流程会自动切到二代。</div>';
+  $('#left').innerHTML = h;
+  const P = [['iso','等轴'],['top','俯视'],['low','平视'],['street','商铺街'],['hub','总台'],['consumer','消费者层'],['branch','分机']];
+  let t = '';
+  for (let i = 0; i < P.length; i++) t += '<button data-act="preset" data-v="' + P[i][0] + '">' + P[i][1] + '</button>';
+  $('#top').innerHTML = t;
+  syncUI();
+  renderInfo();
+  say('选一个演示：<b>合规链路</b>看数据怎么走，<b>红线演示</b>看什么会被拦。', '就绪');
+}
+function setGen(g, quiet){
+  if (S.gen === g) return;
+  S.gen = g;
+  flowToken++; S.packets.length = 0; S.rings.length = 0; S.marks.length = 0; S.tags.length = 0;
+  syncUI(); renderInfo();
+  if (!quiet) {
+    say(g === 1
+      ? '切到<b>一代蜂巢</b>：商铺 + 中央档案馆 + 广播站 + 物业工具间。还没有总台与消费者层。'
+      : '切到<b>二代蜂巢</b>：加上办事总台（注册表 / 裁决 / 审计）与消费者层（零产权），商铺多出 service-window。', '形态切换');
+  }
+}
+const UPPER = { hub: 1, hubcore: 1, registry: 1, arbiter: 1, audit: 1, hall: 1, app0: 1, app1: 1, app2: 1, app3: 1, staging: 1, receipt: 1 };
+function setStage(st){
+  S.stage = st;
+  flowToken++; S.packets.length = 0; S.rings.length = 0; S.marks.length = 0; S.tags.length = 0;
+  if (st === 1 && S.sel && UPPER[S.sel]) S.sel = null;
+  syncUI(); renderInfo();
+  const txt = st === 1 ? '<b>阶段① 摆摊验证</b>：单文件快速试错，先让地摊转起来（拆完后冻结为行为 / 视觉基准）。'
+    : st === 2 ? '<b>阶段② 开店正规化</b>：拆分为商铺街 + 蜂巢底盘，必须产出《重构地图》（产权 / 事件 / 行号区间）。'
+    : '<b>阶段③ 连锁加盟</b>：空地块上开加盟商铺（plugins/），本地后端负责持久化与插件机制。';
+  say(txt, '渐进式演进');
+}
+function applyPreset(name){
+  const p = PRESETS[name];
+  if (!p) return;
+  if (S.stage === 1 && (name === 'hub' || name === 'consumer' || name === 'branch')) {
+    say('阶段① 摆摊验证<b>还没有</b>办事总台 / 消费者层 / 分机暂存巢 —— 切到「② 开店」再看。', '视图');
+    return;
+  }
+  S.camTouched = true;
+  const q = p.fit ? fitView(p.yaw, p.pitch, S.stage === 1 ? { fit: ['core'], dist: p.dist, tx: p.tx, ty: p.ty, tz: p.tz } : p) : p;
+  goal.yaw = q.yaw; goal.pitch = q.pitch; goal.dist = q.dist; goal.tx = q.tx; goal.ty = q.ty; goal.tz = q.tz;
+}
+document.addEventListener('click', function(e){
+  const b = e.target.closest ? e.target.closest('[data-act]') : null;
+  if (!b) return;
+  const act = b.getAttribute('data-act'), v = b.getAttribute('data-v');
+  if (act === 'gen') setGen(+v);
+  else if (act === 'stage') setStage(+v);
+  else if (act === 'flow') runFlow(v);
+  else if (act === 'preset') applyPreset(v);
+  else if (act === 'auto') { S.auto = !S.auto; syncUI(); }
+  else if (act === 'labels') { S.labels = (S.labels + 1) % 3; syncUI(); }
+  else if (act === 'slow') { S.speed = S.speed < 1 ? 1 : 0.5; syncUI(); }
+  else if (act === 'reset') { S.auto = false; applyPreset('iso'); S.camTouched = false; syncUI(); }
+});
+
+// ---------- 交互：旋转 / 缩放 / 平移 / 选中 ----------
+const drag = { on: false, moved: 0, x: 0, y: 0, pan: false };
+const pointers = {};
+let pinch = 0;
+function panBy(dx, dy){
+  const k = cam.dist / focal;
+  const fh = [F[0], 0, F[2]];
+  const fl = Math.hypot(fh[0], fh[2]) || 1;
+  const f0 = fh[0] / fl, f2 = fh[2] / fl;
+  const py = dy * k / Math.max(0.3, Math.sin(cam.pitch));
+  goal.tx += -dx * k * R[0] + py * f0;
+  goal.tz += -dx * k * R[2] + py * f2;
+  cam.tx = goal.tx; cam.tz = goal.tz;
+}
+function pickAt(x, y){
+  for (let i = hit.length - 1; i >= 0; i--) {
+    const p = hit[i].poly;
+    let inside = false;
+    for (let a = 0, b = p.length - 1; a < p.length; b = a++) {
+      if ((p[a][1] > y) !== (p[b][1] > y) && (x < (p[b][0] - p[a][0]) * (y - p[a][1]) / (p[b][1] - p[a][1]) + p[a][0])) inside = !inside;
+    }
+    if (inside) return hit[i].id;
+  }
+  return null;
+}
+cv.addEventListener('pointerdown', function(e){
+  cv.setPointerCapture(e.pointerId);
+  pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+  const ids = Object.keys(pointers);
+  if (ids.length === 2) {
+    const a = pointers[ids[0]], b = pointers[ids[1]];
+    pinch = Math.hypot(a.x - b.x, a.y - b.y);
+    drag.on = false;
+    return;
+  }
+  drag.on = true; drag.moved = 0; drag.x = e.clientX; drag.y = e.clientY; S.camTouched = true;
+  drag.pan = e.button === 2 || e.shiftKey;
+  cv.classList.add('drag');
+});
+cv.addEventListener('pointermove', function(e){
+  if (pointers[e.pointerId]) { pointers[e.pointerId].x = e.clientX; pointers[e.pointerId].y = e.clientY; }
+  const ids = Object.keys(pointers);
+  if (ids.length === 2) {
+    const a = pointers[ids[0]], b = pointers[ids[1]];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    if (pinch > 0) { goal.dist = clamp(goal.dist * (pinch / d), 14, 400); cam.dist = goal.dist; S.camTouched = true; }
+    pinch = d;
+    return;
+  }
+  if (!drag.on) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
+  drag.moved += Math.abs(dx) + Math.abs(dy);
+  if (drag.pan) panBy(dx, dy);
+  else {
+    goal.yaw -= dx * 0.0065; goal.pitch = clamp(goal.pitch + dy * 0.0055, 0.1, 1.5);
+    cam.yaw = goal.yaw; cam.pitch = goal.pitch;
+  }
+});
+function endPointer(e){
+  delete pointers[e.pointerId];
+  pinch = 0;
+  if (!drag.on) return;
+  drag.on = false;
+  cv.classList.remove('drag');
+  if (drag.moved < 6 && e.type === 'pointerup') {
+    const id = pickAt(e.clientX, e.clientY);
+    S.sel = id;
+    renderInfo();
+  }
+}
+cv.addEventListener('pointerup', endPointer);
+cv.addEventListener('pointercancel', endPointer);
+cv.addEventListener('pointermove', function(e){
+  if (drag.on || pointers[e.pointerId]) return;
+  S.hover = pickAt(e.clientX, e.clientY);
+  cv.style.cursor = S.hover ? 'pointer' : '';
+});
+cv.addEventListener('pointerleave', function(){ S.hover = null; cv.style.cursor = ''; });
+cv.addEventListener('wheel', function(e){
+  e.preventDefault();
+  goal.dist = clamp(goal.dist * Math.exp(e.deltaY * 0.0012), 14, 400);
+  S.camTouched = true;
+}, { passive: false });
+cv.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+window.addEventListener('keydown', function(e){
+  if (e.key === ' ') { S.auto = !S.auto; syncUI(); e.preventDefault(); }
+  else if (e.key === 'g' || e.key === 'G') setGen(S.gen === 1 ? 2 : 1);
+  else if (e.key === 'r' || e.key === 'R') { S.auto = false; applyPreset('iso'); S.camTouched = false; syncUI(); }
+  else if (e.key === '1' || e.key === '2' || e.key === '3') setStage(+e.key);
+  else if (e.key === 'ArrowLeft') { goal.yaw += 0.12; S.camTouched = true; }
+  else if (e.key === 'ArrowRight') { goal.yaw -= 0.12; S.camTouched = true; }
+  else if (e.key === 'ArrowUp') { goal.pitch = clamp(goal.pitch + 0.06, 0.1, 1.5); S.camTouched = true; }
+  else if (e.key === 'ArrowDown') { goal.pitch = clamp(goal.pitch - 0.06, 0.1, 1.5); S.camTouched = true; }
+  else if (e.key === '+' || e.key === '=') { goal.dist = clamp(goal.dist * 0.9, 14, 400); S.camTouched = true; }
+  else if (e.key === '-' || e.key === '_') { goal.dist = clamp(goal.dist * 1.1, 14, 400); S.camTouched = true; }
+});
+window.addEventListener('resize', function(){
+  resize();
+  measureBlockers();
+  if (!S.camTouched) {
+    const q = fitView(PRESETS.iso.yaw, PRESETS.iso.pitch, PRESETS.iso);
+    cam.yaw = goal.yaw = q.yaw; cam.pitch = goal.pitch = q.pitch; cam.dist = goal.dist = q.dist;
+    cam.tx = goal.tx = q.tx; cam.ty = goal.ty = q.ty; cam.tz = goal.tz = q.tz;
+  }
+});
+
+// ---------- 主循环 ----------
+function drawBackground(){
+  const g = ctx.createLinearGradient(0, 0, 0, VH);
+  g.addColorStop(0, '#0b1122');
+  g.addColorStop(1, '#05070e');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, VW, VH);
+}
+const COLUMNS = [];
+COLUMNS.push({ kind: 'archive' });
+SHOPS.forEach(function(s){ COLUMNS.push({ kind: 'shop', s: s }); });
+COLUMNS.push({ kind: 'broadcast' });
+SHARED.forEach(function(c){ COLUMNS.push({ kind: 'shared', c: c }); });
+PLOTS.forEach(function(c){ COLUMNS.push({ kind: 'plot', c: c }); });
+PLUGINS.forEach(function(c){ COLUMNS.push({ kind: 'plugin', c: c }); });
+function drawColumn(c, T){
+  if (c.kind === 'archive') drawArchive(T);
+  else if (c.kind === 'shop') drawShop(c.s, T);
+  else if (c.kind === 'broadcast') drawBroadcast();
+  else if (c.kind === 'shared') drawShared(c.c);
+  else if (c.kind === 'plot') drawPlot(c.c);
+  else if (c.kind === 'plugin') drawPlugin(c.c);
+}
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const T = now / 1000;
+  S.g += clamp((S.gen === 2 ? 1 : 0) - S.g, -dt * 1.5, dt * 1.5);
+  S.k1 += clamp((S.stage === 1 ? 1 : 0) - S.k1, -dt * 1.7, dt * 1.7);
+  S.k3 += clamp((S.stage === 3 ? 1 : 0) - S.k3, -dt * 1.7, dt * 1.7);
+  if (S.auto && !drag.on) { goal.yaw += dt * 0.18; cam.yaw = goal.yaw; }
+  const k = Math.min(1, dt * 7);
+  cam.pitch += (goal.pitch - cam.pitch) * k;
+  cam.dist += (goal.dist - cam.dist) * k;
+  cam.tx += (goal.tx - cam.tx) * k;
+  cam.ty += (goal.ty - cam.ty) * k;
+  cam.tz += (goal.tz - cam.tz) * k;
+  for (const id in NODES) { const n = NODES[id]; if (n.flash > 0) n.flash = Math.max(0, n.flash - dt * 1.8); }
+  updateCamera();
+  drawBackground();
+  hit.length = 0;
+  const items = [];
+  items.push({ d: 1e9, fn: function(){ drawChassis(); } });
+  for (let i = 0; i < COLUMNS.length; i++) {
+    const c = COLUMNS[i];
+    const px = c.kind === 'shop' ? c.s.x : c.kind === 'archive' ? 0 : c.kind === 'broadcast' ? BC[0] : c.c.x;
+    const pz = c.kind === 'shop' ? c.s.z : c.kind === 'archive' ? 0 : c.kind === 'broadcast' ? BC[1] : c.c.z;
+    items.push({ d: depthOf([px, 0, pz]), fn: function(){ drawColumn(c, T); } });
+  }
+  items.push({ d: depthOf([BK.x, 0, BK.z]), fn: function(){ drawBackend(); } });
+  items.push({ d: depthOf([BR.x, 0, BR.z]), fn: function(){ drawBranch(); } });
+  const hy = hubY(), cy = conY();
+  items.push({ d: eye[1] >= hy ? -1e6 + depthOf([0, hy, 0]) : 1e8, fn: function(){ drawHub(T); } });
+  items.push({ d: eye[1] >= cy ? -2e6 + depthOf([0, cy, 0]) : 5e7, fn: function(){ drawConsumer(T); } });
+  items.sort(function(a, b){ return b.d - a.d; });
+  for (let i = 0; i < items.length; i++) items[i].fn();
+  drawRings(dt);
+  drawPackets(dt);
+  drawMarks(dt);
+  drawTags(dt);
+  drawLabels();
+  flushLabels();
+  requestAnimationFrame(frame);
+}
+resize();
+buildUI();
+measureBlockers();
+(function(){
+  const q = fitView(PRESETS.iso.yaw, PRESETS.iso.pitch, PRESETS.iso);
+  cam.yaw = goal.yaw = q.yaw; cam.pitch = goal.pitch = q.pitch; cam.dist = goal.dist = q.dist;
+  cam.tx = goal.tx = q.tx; cam.ty = goal.ty = q.ty; cam.tz = goal.tz = q.tz;
+})();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
